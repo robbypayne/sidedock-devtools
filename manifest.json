@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "SideDock DevTools",
+  "version": "1.0.0",
+  "description": "Docked, drag-resizable right-side developer tools inside Chrome's native Side Panel using the Chrome DevTools Protocol.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "sidePanel",
+    "debugger",
+    "activeTab",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open SideDock DevTools"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  }
+}
