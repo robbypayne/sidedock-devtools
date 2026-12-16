@@ -577,7 +577,7 @@
       updateConnectionUI();
       if (state.attachedTabId !== null) {
         try {
-          await cdp('Overlay.setInspectMode', { mode: 'none' });
+          await cdp('Overlay.setInspectMode', { mode: 'none', highlightConfig: {} });
         } catch {
           // Ignore if already detached.
         }
@@ -590,17 +590,23 @@
     state.inspectMode = true;
     updateConnectionUI();
 
-    await cdp('Overlay.setInspectMode', {
-      mode: 'searchForNode',
-      highlightConfig: {
-        showInfo: true,
-        showStyles: true,
-        contentColor: { r: 111, g: 168, b: 220, a: 0.66 },
-        paddingColor: { r: 147, g: 196, b: 125, a: 0.55 },
-        borderColor: { r: 255, g: 229, b: 153, a: 0.66 },
-        marginColor: { r: 246, g: 178, b: 107, a: 0.66 },
-      },
-    });
+    try {
+      await cdp('Overlay.setInspectMode', {
+        mode: 'searchForNode',
+        highlightConfig: {
+          showInfo: true,
+          showStyles: true,
+          contentColor: { r: 111, g: 168, b: 220, a: 0.66 },
+          paddingColor: { r: 147, g: 196, b: 125, a: 0.55 },
+          borderColor: { r: 255, g: 229, b: 153, a: 0.66 },
+          marginColor: { r: 246, g: 178, b: 107, a: 0.66 },
+        },
+      });
+    } catch (err) {
+      state.inspectMode = false;
+      updateConnectionUI();
+      showError(`Inspect failed: ${err.message}`);
+    }
   }
 
   function renderElementsEmpty() {
@@ -613,7 +619,11 @@
     updateConnectionUI();
 
     try {
-      await cdp('Overlay.setInspectMode', { mode: 'none' });
+      try {
+        await cdp('Overlay.setInspectMode', { mode: 'none', highlightConfig: {} });
+      } catch {
+        // Ignore if overlay already exited inspect mode.
+      }
       // Ensure DOM tree root is known before pushing backendNodeIds.
       await cdp('DOM.getDocument', { depth: 0 });
       const pushed = await cdp('DOM.pushNodesByBackendIdsToFrontend', {
