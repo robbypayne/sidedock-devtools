@@ -96,10 +96,15 @@
     isRotated: false,
 
     // Elements Inspector state
+    domRootId: null,
+    domNodes: new Map(),
+    expandedNodeIds: new Set(),
+    styleSheetSources: new Map(),
     selectedNodeId: null,
     inlineStyleSheetId: null,
     inlineStyleRange: null,
     inlineProperties: [],
+    matchedRules: [],
     computedStyles: [],
 
     // Console state
@@ -153,6 +158,9 @@
 
     // Elements
     elementsEmpty: document.getElementById('elements-empty'),
+    elementsTreeSection: document.getElementById('elements-tree-section'),
+    domTree: document.getElementById('dom-tree'),
+    btnRefreshDom: document.getElementById('btn-refresh-dom'),
     elementsContent: document.getElementById('elements-content'),
     btnEmptyInspect: document.getElementById('btn-empty-inspect'),
     elementBreadcrumb: document.getElementById('element-breadcrumb'),
@@ -161,6 +169,7 @@
     btnRefreshElement: document.getElementById('btn-refresh-element'),
     inlineStylesList: document.getElementById('inline-styles-list'),
     btnAddStyle: document.getElementById('btn-add-style'),
+    matchedRulesList: document.getElementById('matched-rules-list'),
     inputComputedFilter: document.getElementById('input-computed-filter'),
     computedStylesList: document.getElementById('computed-styles-list'),
 
@@ -311,7 +320,7 @@
       cdp('Log.enable'),
       cdp('Network.enable'),
     ]);
-    await refreshViewportReadout();
+    await Promise.all([refreshViewportReadout(), loadDomTree()]);
   }
 
   async function attachToTab(tabId = state.activeTab?.id) {
@@ -347,6 +356,12 @@
     }
     state.attachedTabId = null;
     state.attachedTab = null;
+    state.domRootId = null;
+    state.domNodes.clear();
+    state.expandedNodeIds.clear();
+    state.styleSheetSources.clear();
+    state.selectedNodeId = null;
+    renderElementsEmpty();
     resetViewportDisplay();
     updateConnectionUI();
   }
@@ -363,6 +378,10 @@
       return;
     }
     state.inspectMode = false;
+    state.domRootId = null;
+    state.domNodes.clear();
+    state.expandedNodeIds.clear();
+    state.styleSheetSources.clear();
     state.selectedNodeId = null;
     renderElementsEmpty();
     await attachToTab(state.activeTab.id);
@@ -444,6 +463,19 @@
       case 'Page.frameResized':
       case 'Page.loadEventFired':
         scheduleViewportRefresh();
+        break;
+
+      // DOM Tree & Stylesheets
+      case 'DOM.setChildNodes':
+        onDomSetChildNodes(params);
+        break;
+
+      case 'DOM.documentUpdated':
+        onDomDocumentUpdated();
+        break;
+
+      case 'CSS.styleSheetAdded':
+        onStyleSheetAdded(params.header);
         break;
 
       // Element Picker
@@ -609,9 +641,292 @@
     }
   }
 
+  const NODE_HIGHLIGHT_CONFIG = {
+    showInfo: true,
+    showStyles: true,
+    contentColor: { r: 111, g: 168, b: 220, a: 0.66 },
+    paddingColor: { r: 147, g: 196, b: 125, a: 0.55 },
+    borderColor: { r: 255, g: 229, b: 153, a: 0.66 },
+    marginColor: { r: 246, g: 178, b: 107, a: 0.66 },
+  };
+
   function renderElementsEmpty() {
-    dom.elementsEmpty.classList.remove('hidden');
+    if (state.attachedTabId !== null && state.domRootId !== null) {
+      dom.elementsEmpty.classList.add('hidden');
+      dom.elementsTreeSection.classList.remove('hidden');
+      dom.elementsTreeSection.classList.toggle('full-height', !state.selectedNodeId);
+    } else {
+      dom.elementsEmpty.classList.remove('hidden');
+      dom.elementsTreeSection.classList.add('hidden');
+      dom.domTree.innerHTML = '';
+    }
     dom.elementsContent.classList.add('hidden');
+  }
+
+  function registerDomNode(node, parentId = null) {
+    if (!node) return;
+    if (parentId !== null) {
+      node.parentId = parentId;
+    }
+    state.domNodes.set(node.nodeId, node);
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        registerDomNode(child, node.nodeId);
+      }
+    }
+  }
+
+  async function loadDomTree() {
+    if (state.attachedTabId === null) return;
+    try {
+      const { root } = await cdp('DOM.getDocument', { depth: 2, pierce: true });
+      if (!root) return;
+
+      state.domRootId = root.nodeId;
+      state.domNodes.clear();
+      state.expandedNodeIds.clear();
+      registerDomNode(root, null);
+
+      state.expandedNodeIds.add(root.nodeId);
+      for (const child of root.children || []) {
+        if (child.nodeType === 1 && child.localName === 'html') {
+          state.expandedNodeIds.add(child.nodeId);
+          for (const sub of child.children || []) {
+            if (sub.nodeType === 1 && sub.localName === 'body') {
+              state.expandedNodeIds.add(sub.nodeId);
+            }
+          }
+        }
+      }
+
+      dom.elementsEmpty.classList.add('hidden');
+      dom.elementsTreeSection.classList.remove('hidden');
+      dom.elementsTreeSection.classList.toggle('full-height', !state.selectedNodeId);
+      renderDomTree();
+    } catch {
+      // Ignore if tab is navigating or detached.
+    }
+  }
+
+  function onDomSetChildNodes(params) {
+    const parent = state.domNodes.get(params.parentId);
+    if (!parent) return;
+    parent.children = params.nodes || [];
+    for (const child of parent.children) {
+      registerDomNode(child, parent.nodeId);
+    }
+    renderDomTree();
+  }
+
+  function onDomDocumentUpdated() {
+    state.selectedNodeId = null;
+    dom.elementsContent.classList.add('hidden');
+    loadDomTree();
+  }
+
+  function onStyleSheetAdded(header) {
+    if (!header?.styleSheetId) return;
+    let label = '<style>';
+    if (header.sourceURL) {
+      try {
+        const u = new URL(header.sourceURL);
+        const segs = u.pathname.split('/').filter(Boolean);
+        label = segs[segs.length - 1] || u.hostname;
+      } catch {
+        label = header.sourceURL;
+      }
+    } else if (header.origin === 'user-agent') {
+      label = 'user agent stylesheet';
+    }
+    state.styleSheetSources.set(header.styleSheetId, label);
+  }
+
+  function expandPathToNode(nodeId) {
+    let cur = state.domNodes.get(nodeId);
+    while (cur && cur.parentId) {
+      state.expandedNodeIds.add(cur.parentId);
+      cur = state.domNodes.get(cur.parentId);
+    }
+  }
+
+  function createDomNodeLabel(node, isExpanded, hasChildren) {
+    const frag = document.createDocumentFragment();
+
+    if (node.nodeType === 10) {
+      const span = document.createElement('span');
+      span.className = 'dom-doctype-node';
+      span.textContent = `<!DOCTYPE ${node.name || 'html'}>`;
+      frag.appendChild(span);
+      return frag;
+    }
+
+    if (node.nodeType === 8) {
+      const span = document.createElement('span');
+      span.className = 'dom-comment-node';
+      const txt = (node.nodeValue || '').trim().slice(0, 60);
+      span.textContent = `<!-- ${txt} -->`;
+      frag.appendChild(span);
+      return frag;
+    }
+
+    if (node.nodeType === 3) {
+      const span = document.createElement('span');
+      span.className = 'dom-text-node';
+      const txt = (node.nodeValue || '').trim().replace(/\s+/g, ' ');
+      span.textContent = `"${txt.length > 70 ? txt.slice(0, 70) + '...' : txt}"`;
+      frag.appendChild(span);
+      return frag;
+    }
+
+    // Element node
+    const tag = (node.localName || node.nodeName || 'div').toLowerCase();
+    const openB = document.createElement('span');
+    openB.className = 'dom-bracket';
+    openB.textContent = '<';
+
+    const tagEl = document.createElement('span');
+    tagEl.className = 'dom-tag';
+    tagEl.textContent = tag;
+    frag.append(openB, tagEl);
+
+    const attrs = node.attributes || [];
+    for (let i = 0; i < attrs.length; i += 2) {
+      const name = attrs[i];
+      const val = attrs[i + 1] ?? '';
+      const space = document.createTextNode(' ');
+      const attrName = document.createElement('span');
+      attrName.className = 'dom-attr-name';
+      attrName.textContent = name;
+
+      const eq = document.createElement('span');
+      eq.className = 'dom-bracket';
+      eq.textContent = '="';
+
+      const attrVal = document.createElement('span');
+      attrVal.className = 'dom-attr-val';
+      attrVal.textContent = val.length > 40 ? val.slice(0, 40) + '...' : val;
+
+      const closeQ = document.createElement('span');
+      closeQ.className = 'dom-bracket';
+      closeQ.textContent = '"';
+
+      frag.append(space, attrName, eq, attrVal, closeQ);
+    }
+
+    const closeB = document.createElement('span');
+    closeB.className = 'dom-bracket';
+    closeB.textContent = hasChildren && !isExpanded ? '>...</' : '>';
+    frag.appendChild(closeB);
+
+    if (hasChildren && !isExpanded) {
+      const endTag = document.createElement('span');
+      endTag.className = 'dom-tag';
+      endTag.textContent = tag;
+      const endB = document.createElement('span');
+      endB.className = 'dom-bracket';
+      endB.textContent = '>';
+      frag.append(endTag, endB);
+    } else if (!hasChildren) {
+      const endOpen = document.createElement('span');
+      endOpen.className = 'dom-bracket';
+      endOpen.textContent = '</';
+      const endTag = document.createElement('span');
+      endTag.className = 'dom-tag';
+      endTag.textContent = tag;
+      const endB = document.createElement('span');
+      endB.className = 'dom-bracket';
+      endB.textContent = '>';
+      frag.append(endOpen, endTag, endB);
+    }
+
+    return frag;
+  }
+
+  function renderDomTree() {
+    const root = state.domNodes.get(state.domRootId);
+    if (!root) return;
+
+    dom.domTree.innerHTML = '';
+
+    const renderChildren = (nodes, depth) => {
+      for (const node of nodes || []) {
+        // Skip whitespace-only text nodes to keep tree compact.
+        if (node.nodeType === 3 && !(node.nodeValue || '').trim()) {
+          continue;
+        }
+
+        const hasChildren =
+          node.nodeType === 1 &&
+          ((node.children && node.children.length > 0) || (node.childNodeCount || 0) > 0);
+        const isExpanded = state.expandedNodeIds.has(node.nodeId);
+
+        const row = document.createElement('div');
+        row.className = `dom-node-row${state.selectedNodeId === node.nodeId ? ' selected' : ''}`;
+        row.style.paddingLeft = `${depth * 12 + 4}px`;
+        row.dataset.nodeId = String(node.nodeId);
+
+        if (hasChildren) {
+          const toggle = document.createElement('span');
+          toggle.className = 'dom-toggle';
+          toggle.textContent = isExpanded ? '\u25be' : '\u25b8';
+          toggle.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (state.expandedNodeIds.has(node.nodeId)) {
+              state.expandedNodeIds.delete(node.nodeId);
+              renderDomTree();
+            } else {
+              state.expandedNodeIds.add(node.nodeId);
+              if (!node.children && node.childNodeCount > 0) {
+                try {
+                  await cdp('DOM.requestChildNodes', { nodeId: node.nodeId, depth: 1 });
+                } catch {
+                  // Ignore if node detached.
+                }
+              }
+              renderDomTree();
+            }
+          });
+          row.appendChild(toggle);
+        } else {
+          const spacer = document.createElement('span');
+          spacer.className = 'dom-toggle-spacer';
+          row.appendChild(spacer);
+        }
+
+        row.appendChild(createDomNodeLabel(node, isExpanded, hasChildren));
+
+        if (node.nodeType === 1) {
+          row.addEventListener('mouseenter', () => {
+            if (state.attachedTabId !== null) {
+              cdp('Overlay.highlightNode', {
+                nodeId: node.nodeId,
+                highlightConfig: NODE_HIGHLIGHT_CONFIG,
+              }).catch(() => {});
+            }
+          });
+
+          row.addEventListener('click', () => {
+            selectDomNode(node.nodeId);
+          });
+        }
+
+        dom.domTree.appendChild(row);
+
+        if (hasChildren && isExpanded && Array.isArray(node.children)) {
+          renderChildren(node.children, depth + 1);
+        }
+      }
+    };
+
+    renderChildren(root.children, 0);
+  }
+
+  async function selectDomNode(nodeId) {
+    state.selectedNodeId = nodeId;
+    expandPathToNode(nodeId);
+    dom.elementsTreeSection.classList.remove('full-height');
+    renderDomTree();
+    await loadElementDetails(nodeId);
   }
 
   async function onNodeInspected(backendNodeId) {
@@ -624,17 +939,21 @@
       } catch {
         // Ignore if overlay already exited inspect mode.
       }
-      // Ensure DOM tree root is known before pushing backendNodeIds.
-      await cdp('DOM.getDocument', { depth: 0 });
+      if (state.domRootId === null) {
+        await loadDomTree();
+      }
       const pushed = await cdp('DOM.pushNodesByBackendIdsToFrontend', {
         backendNodeIds: [backendNodeId],
       });
       const nodeId = pushed?.nodeIds?.[0];
       if (!nodeId) return;
 
-      state.selectedNodeId = nodeId;
       switchMainTab('elements');
-      await loadElementDetails(nodeId);
+      await selectDomNode(nodeId);
+      const selectedRow = dom.domTree.querySelector('.dom-node-row.selected');
+      if (selectedRow) {
+        selectedRow.scrollIntoView({ block: 'nearest' });
+      }
     } catch (err) {
       showError(`Inspect failed: ${err.message}`);
     }
@@ -663,10 +982,10 @@
   async function loadElementDetails(nodeId) {
     if (!nodeId || state.attachedTabId === null) return;
 
-    const [{ node }, computedRes, inlineRes] = await Promise.all([
+    const [{ node }, computedRes, matchedRes] = await Promise.all([
       cdp('DOM.describeNode', { nodeId, depth: 0 }),
       cdp('CSS.getComputedStyleForNode', { nodeId }),
-      cdp('CSS.getInlineStylesForNode', { nodeId }),
+      cdp('CSS.getMatchedStylesForNode', { nodeId }),
     ]);
 
     // Dimensions from BoxModel (if rendered)
@@ -712,6 +1031,8 @@
     }
 
     dom.elementsEmpty.classList.add('hidden');
+    dom.elementsTreeSection.classList.remove('hidden');
+    dom.elementsTreeSection.classList.remove('full-height');
     dom.elementsContent.classList.remove('hidden');
 
     renderBreadcrumb(crumbs);
@@ -725,7 +1046,7 @@
     renderComputedStyles();
 
     // Inline styles
-    const inlineStyle = inlineRes?.inlineStyle || {};
+    const inlineStyle = matchedRes?.inlineStyle || {};
     state.inlineStyleSheetId = inlineStyle.styleSheetId || null;
     state.inlineStyleRange = inlineStyle.range || null;
     state.inlineProperties = (inlineStyle.cssProperties || [])
@@ -733,6 +1054,164 @@
       .map((p) => ({ name: p.name, value: p.value }));
 
     renderInlineStyles();
+
+    // Matched CSS Rules (most specific / last in cascade first, excluding user-agent defaults)
+    state.matchedRules = (matchedRes?.matchedCSSRules || [])
+      .filter((entry) => entry.rule?.origin !== 'user-agent')
+      .reverse()
+      .map((entry) => {
+        const rule = entry.rule;
+        const style = rule.style || {};
+        return {
+          selector: rule.selectorList?.text || '',
+          source: state.styleSheetSources.get(rule.styleSheetId) || (rule.origin === 'inspector' ? 'inspector' : 'stylesheet'),
+          styleSheetId: style.styleSheetId || null,
+          range: style.range || null,
+          properties: (style.cssProperties || [])
+            .filter((p) => p.text !== undefined)
+            .map((p) => ({ name: p.name, value: p.value })),
+        };
+      });
+
+    renderMatchedRules();
+  }
+
+  function renderMatchedRules() {
+    dom.matchedRulesList.innerHTML = '';
+
+    if (state.matchedRules.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'matched-empty';
+      empty.textContent = 'No author stylesheet rules matched.';
+      dom.matchedRulesList.appendChild(empty);
+      return;
+    }
+
+    for (const rule of state.matchedRules) {
+      const block = document.createElement('div');
+      block.className = 'css-rule-block';
+
+      const header = document.createElement('div');
+      header.className = 'css-rule-header';
+
+      const selectorEl = document.createElement('span');
+      selectorEl.className = 'css-rule-selector';
+      selectorEl.textContent = `${rule.selector} {`;
+
+      const sourceEl = document.createElement('span');
+      sourceEl.className = 'css-rule-source';
+      sourceEl.textContent = rule.source;
+
+      header.append(selectorEl, sourceEl);
+
+      const propsEl = document.createElement('div');
+      propsEl.className = 'css-rule-props';
+
+      const editable = Boolean(rule.styleSheetId && rule.range);
+
+      rule.properties.forEach((prop, idx) => {
+        const row = document.createElement('div');
+        row.className = 'style-row';
+
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.className = 'style-input style-prop';
+        nameInput.value = prop.name;
+        nameInput.readOnly = !editable;
+        nameInput.spellcheck = false;
+
+        const colon = document.createElement('span');
+        colon.textContent = ':';
+        colon.style.color = 'var(--text-secondary)';
+
+        const valInput = document.createElement('input');
+        valInput.type = 'text';
+        valInput.className = 'style-input style-val';
+        valInput.value = prop.value;
+        valInput.readOnly = !editable;
+        valInput.spellcheck = false;
+
+        if (editable) {
+          const commit = () => {
+            rule.properties[idx] = {
+              name: nameInput.value.trim(),
+              value: valInput.value.trim(),
+            };
+            applyRuleStylesToPage(rule);
+          };
+          nameInput.addEventListener('change', commit);
+          valInput.addEventListener('change', commit);
+          [nameInput, valInput].forEach((inp) => {
+            inp.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commit();
+                inp.blur();
+              }
+            });
+          });
+        }
+
+        row.append(nameInput, colon, valInput);
+        propsEl.appendChild(row);
+      });
+
+      const closeBrace = document.createElement('div');
+      closeBrace.className = 'style-brace';
+      closeBrace.textContent = '}';
+
+      block.append(header, propsEl, closeBrace);
+      dom.matchedRulesList.appendChild(block);
+    }
+  }
+
+  async function applyRuleStylesToPage(rule) {
+    if (!rule.styleSheetId || !rule.range || state.attachedTabId === null) return;
+    const cssText = rule.properties
+      .filter((p) => p.name && p.value)
+      .map((p) => `${p.name}: ${p.value};`)
+      .join(' ');
+
+    try {
+      const res = await cdp('CSS.setStyleTexts', {
+        edits: [
+          {
+            styleSheetId: rule.styleSheetId,
+            range: rule.range,
+            text: cssText,
+          },
+        ],
+      });
+      const updated = res?.styles?.[0];
+      if (updated?.range) {
+        rule.range = updated.range;
+      }
+      await refreshComputedAndBoxModel();
+    } catch (err) {
+      showError(`Failed to update rule: ${err.message}`);
+    }
+  }
+
+  async function refreshComputedAndBoxModel() {
+    if (!state.selectedNodeId || state.attachedTabId === null) return;
+    const computedRes = await cdp('CSS.getComputedStyleForNode', {
+      nodeId: state.selectedNodeId,
+    });
+    state.computedStyles = computedRes?.computedStyle || [];
+    let boxWidth = 0;
+    let boxHeight = 0;
+    try {
+      const { model } = await cdp('DOM.getBoxModel', { nodeId: state.selectedNodeId });
+      if (model) {
+        boxWidth = Math.round(model.width);
+        boxHeight = Math.round(model.height);
+      }
+    } catch {
+      // Ignore if hidden.
+    }
+    dom.elementSize.textContent = `${boxWidth} \u00d7 ${boxHeight}`;
+    updateBoxModel(new Map(state.computedStyles.map((s) => [s.name, s.value])), boxWidth, boxHeight);
+    renderComputedStyles();
   }
 
   function renderBreadcrumb(crumbs) {
@@ -1447,6 +1926,12 @@
     });
 
     // Elements Inspector
+    dom.btnRefreshDom.addEventListener('click', loadDomTree);
+    dom.domTree.addEventListener('mouseleave', () => {
+      if (state.attachedTabId !== null) {
+        cdp('Overlay.hideHighlight').catch(() => {});
+      }
+    });
     dom.btnRefreshElement.addEventListener('click', () => {
       if (state.selectedNodeId) loadElementDetails(state.selectedNodeId);
     });

@@ -118,8 +118,17 @@
       <section id="panel-elements" class="tab-panel active" role="tabpanel">
         <div id="elements-empty" class="empty-state">
           <p class="empty-title">No element selected</p>
-          <p class="empty-sub">Click the <strong>Inspect</strong> icon in the top-left to pick an element on the page.</p>
+          <p class="empty-sub">Attach to a tab or click <strong>Inspect</strong> in the top-left to explore the DOM and styles.</p>
           <button id="btn-empty-inspect" class="action-btn action-primary">Inspect Element</button>
+        </div>
+
+        <!-- Expandable HTML DOM Tree -->
+        <div id="elements-tree-section" class="dom-tree-section hidden">
+          <div class="section-header dom-tree-header">
+            <span>DOM Tree</span>
+            <button id="btn-refresh-dom" class="text-btn" title="Reload DOM tree">Reload</button>
+          </div>
+          <div id="dom-tree" class="dom-tree" role="tree" aria-label="Document Object Model"></div>
         </div>
 
         <div id="elements-content" class="elements-content hidden">
@@ -175,6 +184,14 @@
               <div id="inline-styles-list" class="inline-styles-list"></div>
               <div class="style-brace">&#125;</div>
             </div>
+          </div>
+
+          <!-- Matched CSS Stylesheet Rules -->
+          <div id="matched-rules-section" class="inspector-section">
+            <div class="section-header">
+              <span>Matched Rules</span>
+            </div>
+            <div id="matched-rules-list" class="matched-rules-list"></div>
           </div>
 
           <!-- Computed Styles Filter -->

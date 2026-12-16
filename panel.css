@@ -414,11 +414,157 @@ body {
 }
 
 /* Elements Inspector */
+.dom-tree-section {
+  display: flex;
+  flex-direction: column;
+  max-height: 42%;
+  min-height: 110px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-base);
+  flex-shrink: 0;
+}
+
+.dom-tree-section.full-height {
+  max-height: none;
+  flex: 1;
+}
+
+.dom-tree-header {
+  padding: 5px 10px;
+  margin-bottom: 0;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dom-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.dom-node-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 8px 1px 0;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dom-node-row:hover {
+  background: var(--bg-hover);
+}
+
+.dom-node-row.selected {
+  background: var(--bg-selected);
+}
+
+.dom-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-size: 9px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.dom-toggle-spacer {
+  display: inline-block;
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.dom-tag {
+  color: var(--purple);
+}
+
+.dom-bracket {
+  color: var(--text-muted);
+}
+
+.dom-attr-name {
+  color: var(--cyan);
+}
+
+.dom-attr-val {
+  color: var(--orange);
+}
+
+.dom-text-node {
+  color: var(--text-primary);
+}
+
+.dom-comment-node {
+  color: var(--green);
+}
+
+.dom-doctype-node {
+  color: var(--text-muted);
+}
+
 .elements-content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+}
+
+/* Matched CSS Rules */
+.matched-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.css-rule-block {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 6px;
+}
+
+.css-rule-block:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.css-rule-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.css-rule-selector {
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.css-rule-source {
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.css-rule-props {
+  padding-left: 12px;
+  margin: 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.matched-empty {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 .element-header {
